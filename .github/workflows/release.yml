@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package binary
+        run: |
+          BIN="cv"
+          OUT="cv-cli-${{ github.ref_name }}-${{ matrix.target }}"
+          mkdir -p "$OUT"
+          cp "target/${{ matrix.target }}/release/$BIN" "$OUT/$BIN"
+          cp LICENSE README.md "$OUT/" 2>/dev/null || true
+          tar -czf "${OUT}.tar.gz" "$OUT"
+          sha256sum "${OUT}.tar.gz" > "${OUT}.tar.gz.sha256"
+
+      - name: Upload artifacts to release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: |
+            cv-cli-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
+            cv-cli-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256
