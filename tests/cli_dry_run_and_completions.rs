@@ -250,3 +250,24 @@ fn dynamic_output_completion_handles_three_modes() {
         "relative path output should suggest ./report.pdf: {rel_out}"
     );
 }
+
+#[test]
+fn metadata_file_completion_filters_by_extension() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fs::write(tmp.path().join("meta.yaml"), "title: Hi\n").expect("write meta.yaml");
+    fs::write(tmp.path().join("meta.json"), "{}\n").expect("write meta.json");
+    fs::write(tmp.path().join("notes.txt"), "ignore\n").expect("write notes.txt");
+
+    let out = Command::new(cv_bin())
+        .current_dir(tmp.path())
+        .env("COMPLETE", "zsh")
+        .env("_CLAP_COMPLETE_INDEX", "2")
+        .args(["--", "cv", "--metadata-file", ""])
+        .output()
+        .expect("run metadata-file completion");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("meta.yaml"), "expected meta.yaml: {stdout}");
+    assert!(stdout.contains("meta.json"), "expected meta.json: {stdout}");
+    assert!(!stdout.contains("notes.txt"), "should filter out notes.txt: {stdout}");
+}

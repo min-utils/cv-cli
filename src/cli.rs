@@ -26,6 +26,19 @@ fn complete_style_aliases(current: &std::ffi::OsStr) -> Vec<CompletionCandidate>
     candidates
 }
 
+fn complete_metadata_files(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
+    PathCompleter::file()
+        .filter(|p| {
+            p.is_dir()
+                || p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| {
+                        matches!(e.to_ascii_lowercase().as_str(), "yaml" | "yml" | "json" | "toml")
+                    })
+        })
+        .complete(current)
+}
+
 fn find_previous_input_file(current: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
     let idx = args.iter().position(|a| a == "--")?;
@@ -192,7 +205,7 @@ pub struct Cli {
     pub style: Option<String>,
 
     /// Pandoc metadata file
-    #[arg(long, value_hint = ValueHint::FilePath)]
+    #[arg(long, value_hint = ValueHint::FilePath, add = ArgValueCompleter::new(complete_metadata_files))]
     pub metadata_file: Option<String>,
 
     /// DOCX reference template file or alias
