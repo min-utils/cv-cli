@@ -195,12 +195,17 @@ pub async fn dispatch(
         "md:txt" => run_pandoc(input, output, Some("markdown"), Some("plain"), &[], ctx).await,
         "html:txt" => run_pandoc(input, output, Some("html"), Some("plain"), &[], ctx).await,
         "doc:md" => {
-            let td = tempfile::Builder::new().prefix("cv-doc-").tempdir()?;
             let stem = Path::new(input)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("doc");
-            let docx_path = td.path().join(format!("{stem}.docx"));
+            let (_td, docx_path) = if ctx.dry_run {
+                (None, std::env::temp_dir().join(format!("cv-doc-{stem}.docx")))
+            } else {
+                let td = tempfile::Builder::new().prefix("cv-doc-").tempdir()?;
+                let p = td.path().join(format!("{stem}.docx"));
+                (Some(td), p)
+            };
             let docx_str = docx_path.to_string_lossy().into_owned();
             run_libreoffice(input, &docx_str, "docx", ctx).await?;
             run_pandoc(&docx_str, output, None, None, &[], ctx).await?;
@@ -208,12 +213,20 @@ pub async fn dispatch(
             sanitize_image_paths(output, Some(&media_dir), ctx.dry_run).await
         }
         "md:doc" => {
-            let td = tempfile::Builder::new().prefix("cv-md-doc-").tempdir()?;
             let stem = Path::new(input)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("doc");
-            let docx_path = td.path().join(format!("{stem}.docx"));
+            let (_td, docx_path) = if ctx.dry_run {
+                (
+                    None,
+                    std::env::temp_dir().join(format!("cv-md-doc-{stem}.docx")),
+                )
+            } else {
+                let td = tempfile::Builder::new().prefix("cv-md-doc-").tempdir()?;
+                let p = td.path().join(format!("{stem}.docx"));
+                (Some(td), p)
+            };
             let docx_str = docx_path.to_string_lossy().into_owned();
             run_pandoc(input, &docx_str, None, None, &[], ctx).await?;
             run_libreoffice(&docx_str, output, "doc", ctx).await

@@ -3,6 +3,7 @@ mod config;
 mod converters;
 mod core;
 mod defaults_css;
+mod dry_run_preview;
 mod error;
 mod routes;
 mod ui;
@@ -21,6 +22,7 @@ use crate::converters::obsidian::{
 };
 use crate::converters::{ConversionFlags, ConvertContext};
 use crate::defaults_css::{BLUE, GREEN, NC, RED};
+use crate::dry_run_preview::format_dry_run_preview;
 use crate::error::CvError;
 use crate::routes::{dispatch, normalize_ext, required_tool, supported_routes};
 use crate::ui::spinner::with_spinner;
@@ -182,9 +184,11 @@ async fn run(cli: Cli) -> Result<(), CvError> {
     }
 
     assert_tool_available(tool, cli.dry_run)?;
-    if let Some(parent) = Path::new(&output).parent() {
-        if !parent.as_os_str().is_empty() {
-            tokio::fs::create_dir_all(parent).await?;
+    if !cli.dry_run {
+        if let Some(parent) = Path::new(&output).parent() {
+            if !parent.as_os_str().is_empty() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
         }
     }
 
@@ -197,7 +201,15 @@ async fn run(cli: Cli) -> Result<(), CvError> {
     };
 
     let label = format!("Converting {route}...");
+    let extract_media = ctx.flags.extract_media.clone();
     with_spinner(&label, cli.dry_run, dispatch(&route, &actual_input, &output, &mut ctx)).await?;
+
+    if cli.dry_run {
+        println!(
+            "\n{}",
+            format_dry_run_preview(&route, &input, &output, extract_media.as_deref())
+        );
+    }
 
     let suffix = if cli.dry_run { " (dry-run)" } else { "" };
     println!("\n{GREEN}Conversion successful:{NC} {output}{suffix}");
