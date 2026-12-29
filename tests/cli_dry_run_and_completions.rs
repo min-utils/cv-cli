@@ -100,5 +100,19 @@ fn completions_generates_valid_scripts_for_major_shells() {
                 "{shell} completion missing '{token}'"
             );
         }
+        if shell == "zsh" {
+            for hint in [
+                "--style=[CSS file path or alias from config.json]:STYLE:_files",
+                "--metadata-file=[Pandoc metadata file]:METADATA_FILE:_files",
+                "--reference-doc=[DOCX reference template file or alias]:REFERENCE_DOC:_files",
+                "--extract-media=[Directory to extract embedded media into]:EXTRACT_MEDIA:_files -/",
+                "::files -- Input file(s) followed by output file:_files",
+            ] {
+                assert!(
+                    stdout.contains(hint),
+                    "zsh completion missing value hint '{hint}'"
+                );
+            }
+        }
     }
 }

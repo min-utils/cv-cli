@@ -1,4 +1,4 @@
-use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum, ValueHint};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum WrapMode {
@@ -34,15 +34,15 @@ pub struct Cli {
     pub list: bool,
 
     /// CSS file path or alias from config.json
-    #[arg(long)]
+    #[arg(long, value_hint = ValueHint::FilePath)]
     pub style: Option<String>,
 
     /// Pandoc metadata file
-    #[arg(long)]
+    #[arg(long, value_hint = ValueHint::FilePath)]
     pub metadata_file: Option<String>,
 
     /// DOCX reference template file or alias
-    #[arg(long)]
+    #[arg(long, value_hint = ValueHint::FilePath)]
     pub reference_doc: Option<String>,
 
     /// Generate table of contents
@@ -66,7 +66,7 @@ pub struct Cli {
     pub wrap: Option<WrapMode>,
 
     /// Directory to extract embedded media into
-    #[arg(long)]
+    #[arg(long, value_hint = ValueHint::DirPath)]
     pub extract_media: Option<String>,
 
     /// Page size for PDF output
@@ -74,6 +74,7 @@ pub struct Cli {
     pub page_size: Option<String>,
 
     /// Input file(s) followed by output file
+    #[arg(value_hint = ValueHint::FilePath)]
     pub files: Vec<String>,
 
     /// Extra arguments forwarded to the underlying tool (after --)
