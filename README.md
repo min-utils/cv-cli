@@ -98,7 +98,11 @@ cv input.mp4 output.mp4 -- -crf 23
 ### Subcommands
 
 - `cv init`: Initialize `~/.config/convert-file/config.json` and default CSS files under `~/.config/convert-file/styles/`.
-- `cv completions <shell>`: Generate shell completion scripts (via `clap_complete`).
+- `cv completions <shell>`: Generate static shell completion scripts (via `clap_complete`).
+- Dynamic completion (recommends `styles` and `referenceDocs` aliases from `config.json` plus matching `.css`/`.docx` files):
+  - Zsh: `source <(COMPLETE=zsh cv)`
+  - Bash: `source <(COMPLETE=bash cv)`
+  - Fish: `source (COMPLETE=fish cv | psub)`
 
 ## Configuration
 

@@ -1,4 +1,147 @@
+use std::path::Path;
+
 use clap::{ArgAction, Parser, Subcommand, ValueEnum, ValueHint};
+use clap_complete::engine::{
+    ArgValueCompleter, CompletionCandidate, PathCompleter, ValueCompleter,
+};
+
+use crate::config::{config_dir, read_config};
+use crate::routes::{normalize_ext, supported_outputs_for};
+
+fn complete_style_aliases(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
+    let prefix = current.to_string_lossy();
+    let cfg = read_config(&config_dir());
+    let mut candidates: Vec<CompletionCandidate> = cfg
+        .styles
+        .into_iter()
+        .filter(|(name, _)| name.starts_with(prefix.as_ref()))
+        .map(|(name, path)| CompletionCandidate::new(name).help(Some(path.into())))
+        .collect();
+    candidates.sort_by(|a, b| a.get_value().cmp(b.get_value()));
+    candidates.extend(
+        PathCompleter::file()
+            .filter(|p| p.is_dir() || p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("css")))
+            .complete(current),
+    );
+    candidates
+}
+
+fn find_previous_input_file(current: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let idx = args.iter().position(|a| a == "--")?;
+    let cmd_args = &args[idx + 1..];
+    // Skip binary name (cmd_args[0]) and flags.
+    let mut skip_next = false;
+    let mut positionals = Vec::new();
+    for arg in cmd_args.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "--style" | "--metadata-file" | "--reference-doc" | "--wrap" | "--extract-media" | "--page-size"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        positionals.push(arg.as_str());
+    }
+    if positionals.len() >= 2 && positionals.last().copied() == Some(current) {
+        return Some(positionals[0].to_string());
+    }
+    if positionals.len() == 1 && current.is_empty() {
+        return Some(positionals[0].to_string());
+    }
+    None
+}
+
+fn input_ext_of(input: &str) -> String {
+    let path = Path::new(input);
+    if path.is_dir() {
+        return "dir".to_string();
+    }
+    let raw = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    normalize_ext(&raw).to_string()
+}
+
+fn complete_files_or_output(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
+    let cur = current.to_string_lossy();
+    let Some(input) = find_previous_input_file(cur.as_ref()) else {
+        return PathCompleter::any().complete(current);
+    };
+
+    let in_ext = input_ext_of(&input);
+    let outs = supported_outputs_for(&in_ext);
+    if outs.is_empty() {
+        return PathCompleter::any().complete(current);
+    }
+
+    if cur.is_empty() {
+        let stem = Path::new(&input)
+            .with_extension("")
+            .to_string_lossy()
+            .into_owned();
+        return outs
+            .into_iter()
+            .map(|ext| CompletionCandidate::new(format!("{stem}.{ext}")))
+            .collect();
+    }
+
+    if cur.starts_with('.') && !cur.contains('/') && !cur.starts_with("..") {
+        return outs
+            .into_iter()
+            .map(|ext| format!(".{ext}"))
+            .filter(|cand| cand.starts_with(cur.as_ref()))
+            .map(CompletionCandidate::new)
+            .collect();
+    }
+
+    if let Some((base, typed_ext)) = cur.rsplit_once('.') {
+        let ext_has_slash = typed_ext.contains('/');
+        if !ext_has_slash {
+            let mut candidates: Vec<CompletionCandidate> = outs
+                .into_iter()
+                .filter(|ext| ext.starts_with(typed_ext))
+                .map(|ext| CompletionCandidate::new(format!("{base}.{ext}")))
+                .collect();
+            if !candidates.is_empty() {
+                return candidates;
+            }
+            candidates.extend(PathCompleter::any().complete(current));
+            return candidates;
+        }
+    }
+
+    outs.into_iter()
+        .map(|ext| CompletionCandidate::new(format!("{cur}.{ext}")))
+        .collect()
+}
+
+fn complete_reference_doc_aliases(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
+    let prefix = current.to_string_lossy();
+    let cfg = read_config(&config_dir());
+    let mut candidates: Vec<CompletionCandidate> = cfg
+        .reference_docs
+        .into_iter()
+        .filter(|(name, _)| name.starts_with(prefix.as_ref()))
+        .map(|(name, path)| CompletionCandidate::new(name).help(Some(path.into())))
+        .collect();
+    candidates.sort_by(|a, b| a.get_value().cmp(b.get_value()));
+    candidates.extend(
+        PathCompleter::file()
+            .filter(|p| p.is_dir() || p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx")))
+            .complete(current),
+    );
+    candidates
+}
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum WrapMode {
@@ -30,11 +173,11 @@ pub struct Cli {
     pub dry_run: bool,
 
     /// Print supported conversion routes
-    #[arg(long)]
+    #[arg(long, exclusive = true)]
     pub list: bool,
 
     /// CSS file path or alias from config.json
-    #[arg(long, value_hint = ValueHint::FilePath)]
+    #[arg(long, value_hint = ValueHint::FilePath, add = ArgValueCompleter::new(complete_style_aliases))]
     pub style: Option<String>,
 
     /// Pandoc metadata file
@@ -42,7 +185,7 @@ pub struct Cli {
     pub metadata_file: Option<String>,
 
     /// DOCX reference template file or alias
-    #[arg(long, value_hint = ValueHint::FilePath)]
+    #[arg(long, value_hint = ValueHint::FilePath, add = ArgValueCompleter::new(complete_reference_doc_aliases))]
     pub reference_doc: Option<String>,
 
     /// Generate table of contents
@@ -74,7 +217,7 @@ pub struct Cli {
     pub page_size: Option<String>,
 
     /// Input file(s) followed by output file
-    #[arg(value_hint = ValueHint::FilePath)]
+    #[arg(value_hint = ValueHint::AnyPath, add = ArgValueCompleter::new(complete_files_or_output))]
     pub files: Vec<String>,
 
     /// Extra arguments forwarded to the underlying tool (after --)

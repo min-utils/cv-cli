@@ -36,6 +36,18 @@ fn ext_of(path: &str) -> String {
     normalize_ext(&raw).to_string()
 }
 
+fn resolve_output_shorthand(input: &str, output: &str) -> String {
+    if let Some(ext) = output.strip_prefix('.') {
+        if !ext.is_empty() && !ext.contains('/') && !ext.contains('.') {
+            return Path::new(input)
+                .with_extension(ext)
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    output.to_string()
+}
+
 fn assert_tool_available(tool: &str, dry_run: bool) -> Result<(), CvError> {
     if dry_run {
         return Ok(());
@@ -74,13 +86,14 @@ async fn run(cli: Cli) -> Result<(), CvError> {
         return Err(CvError::cli("Input and output files are required."));
     }
 
-    let (input, output, multi_inputs) = if cli.files.len() > 2 {
+    let (input, raw_output, multi_inputs) = if cli.files.len() > 2 {
         let out = cli.files.last().unwrap().clone();
         let ins = cli.files[..cli.files.len() - 1].to_vec();
         (ins[0].clone(), out, ins)
     } else {
         (cli.files[0].clone(), cli.files[1].clone(), Vec::new())
     };
+    let output = resolve_output_shorthand(&input, &raw_output);
 
     if !Path::new(&input).exists() {
         return Err(CvError::cli(format!(
@@ -222,6 +235,7 @@ async fn run(cli: Cli) -> Result<(), CvError> {
 
 #[tokio::main]
 async fn main() {
+    clap_complete::CompleteEnv::with_factory(Cli::command).complete();
     let cli = Cli::parse();
     if let Err(err) = run(cli).await {
         eprintln!("{err}");

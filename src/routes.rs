@@ -90,6 +90,14 @@ pub fn is_supported(route: &str) -> bool {
     supported_routes().iter().any(|r| r == route)
 }
 
+pub fn supported_outputs_for(in_ext: &str) -> Vec<String> {
+    let prefix = format!("{in_ext}:");
+    supported_routes()
+        .into_iter()
+        .filter_map(|r| r.strip_prefix(&prefix).map(String::from))
+        .collect()
+}
+
 pub fn required_tool(route: &str) -> Option<&'static str> {
     let (src, dst) = route.split_once(':')?;
     if src == dst {

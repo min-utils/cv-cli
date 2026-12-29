@@ -116,3 +116,116 @@ fn completions_generates_valid_scripts_for_major_shells() {
         }
     }
 }
+
+#[test]
+fn dynamic_completion_env_outputs_registration_and_candidates() {
+    for shell in ["bash", "zsh", "fish"] {
+        let output = Command::new(cv_bin())
+            .env("COMPLETE", shell)
+            .output()
+            .expect("run dynamic completion registration");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "COMPLETE={shell} failed: stderr={stderr}"
+        );
+        assert!(
+            !stdout.trim().is_empty(),
+            "COMPLETE={shell} registration script is empty"
+        );
+    }
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cfg_dir = tmp.path().join(".config").join("convert-file");
+    fs::create_dir_all(&cfg_dir).expect("create config dir");
+    fs::write(
+        cfg_dir.join("config.json"),
+        r#"{"styles":{"blog":"~/theme.css"},"referenceDocs":{"modern":"~/modern.docx"}}"#,
+    )
+    .expect("write config.json");
+
+    let style_out = Command::new(cv_bin())
+        .env("HOME", tmp.path())
+        .env("COMPLETE", "zsh")
+        .env("_CLAP_COMPLETE_INDEX", "2")
+        .args(["--", "cv", "--style", ""])
+        .output()
+        .expect("run dynamic completion for --style");
+
+    let stdout = String::from_utf8_lossy(&style_out.stdout);
+    let stderr = String::from_utf8_lossy(&style_out.stderr);
+    assert!(style_out.status.success(), "stderr={stderr}");
+    assert!(
+        stdout.contains("blog"),
+        "expected style alias 'blog' in dynamic completion output: {stdout}"
+    );
+}
+
+#[test]
+fn output_shorthand_dot_ext_resolves_to_input_stem() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let input = tmp.path().join("note.md");
+    fs::write(&input, "# Title\n").expect("write input");
+
+    let output = Command::new(cv_bin())
+        .args(["--dry-run"])
+        .arg(&input)
+        .arg(".pdf")
+        .output()
+        .expect("run cv with .pdf shorthand");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stderr={stderr}\nstdout={stdout}");
+    let expected = tmp.path().join("note.pdf");
+    assert!(
+        stdout.contains(&expected.to_string_lossy().into_owned()),
+        "expected resolved output '{}' in stdout: {stdout}",
+        expected.display()
+    );
+}
+
+#[test]
+fn dynamic_output_completion_handles_three_modes() {
+    let run_complete = |args: &[&str], index: &str| {
+        let out = Command::new(cv_bin())
+            .env("COMPLETE", "zsh")
+            .env("_CLAP_COMPLETE_INDEX", index)
+            .arg("--")
+            .args(args)
+            .output()
+            .expect("run dynamic output completion");
+        assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    // 1. Empty output -> <input_stem>.<ext>
+    let empty_out = run_complete(&["cv", "note.md", ""], "2");
+    assert!(
+        empty_out.contains("note.pdf"),
+        "empty output should suggest note.pdf: {empty_out}"
+    );
+
+    // 2. Output stem given -> <stem>.<ext>
+    let stem_out = run_complete(&["cv", "note.md", "report"], "2");
+    assert!(
+        stem_out.contains("report.pdf"),
+        "stem output should suggest report.pdf: {stem_out}"
+    );
+
+    // 3. Dot shorthand -> .<ext>
+    let dot_out = run_complete(&["cv", "note.md", "."], "2");
+    assert!(
+        dot_out.contains(".pdf"),
+        "dot output should suggest .pdf: {dot_out}"
+    );
+
+    // 4. Relative path prefix -> <path>.<ext> (not swallowed as dot shorthand)
+    let rel_out = run_complete(&["cv", "note.md", "./report"], "2");
+    assert!(
+        rel_out.contains("./report.pdf"),
+        "relative path output should suggest ./report.pdf: {rel_out}"
+    );
+}
