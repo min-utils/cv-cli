@@ -135,6 +135,16 @@ fn dynamic_completion_env_outputs_registration_and_candidates() {
             !stdout.trim().is_empty(),
             "COMPLETE={shell} registration script is empty"
         );
+        if shell == "zsh" {
+            assert!(
+                stdout.contains("_describe -t outputs 'outputs'"),
+                "zsh registration script missing outputs group: {stdout}"
+            );
+            assert!(
+                stdout.contains("_describe -t options 'options'"),
+                "zsh registration script missing options group: {stdout}"
+            );
+        }
     }
 
     let tmp = tempfile::tempdir().expect("tempdir");

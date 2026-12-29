@@ -91,16 +91,21 @@ fn complete_files_or_output(current: &std::ffi::OsStr) -> Vec<CompletionCandidat
             .into_owned();
         return outs
             .into_iter()
-            .map(|ext| CompletionCandidate::new(format!("{stem}.{ext}")))
+            .map(|ext| {
+                CompletionCandidate::new(format!("{stem}.{ext}"))
+                    .help(Some(format!("{in_ext} → {ext}").into()))
+            })
             .collect();
     }
 
     if cur.starts_with('.') && !cur.contains('/') && !cur.starts_with("..") {
         return outs
             .into_iter()
-            .map(|ext| format!(".{ext}"))
-            .filter(|cand| cand.starts_with(cur.as_ref()))
-            .map(CompletionCandidate::new)
+            .map(|ext| (format!(".{ext}"), ext))
+            .filter(|(cand, _)| cand.starts_with(cur.as_ref()))
+            .map(|(cand, ext)| {
+                CompletionCandidate::new(cand).help(Some(format!("{in_ext} → {ext}").into()))
+            })
             .collect();
     }
 
@@ -110,7 +115,10 @@ fn complete_files_or_output(current: &std::ffi::OsStr) -> Vec<CompletionCandidat
             let mut candidates: Vec<CompletionCandidate> = outs
                 .into_iter()
                 .filter(|ext| ext.starts_with(typed_ext))
-                .map(|ext| CompletionCandidate::new(format!("{base}.{ext}")))
+                .map(|ext| {
+                    CompletionCandidate::new(format!("{base}.{ext}"))
+                        .help(Some(format!("{in_ext} → {ext}").into()))
+                })
                 .collect();
             if !candidates.is_empty() {
                 return candidates;
@@ -121,7 +129,10 @@ fn complete_files_or_output(current: &std::ffi::OsStr) -> Vec<CompletionCandidat
     }
 
     outs.into_iter()
-        .map(|ext| CompletionCandidate::new(format!("{cur}.{ext}")))
+        .map(|ext| {
+            CompletionCandidate::new(format!("{cur}.{ext}"))
+                .help(Some(format!("{in_ext} → {ext}").into()))
+        })
         .collect()
 }
 

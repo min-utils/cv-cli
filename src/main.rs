@@ -252,8 +252,67 @@ fn completion_command() -> clap::Command {
     cmd
 }
 
+fn print_grouped_zsh_completer() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let is_zsh = std::env::var("COMPLETE").ok().as_deref() == Some("zsh");
+    let is_registration = !args.iter().any(|a| a == "--");
+    if !is_zsh || !is_registration {
+        return false;
+    }
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "cv".to_string());
+    print!(
+        r#"#compdef cv
+function _clap_dynamic_completer_cv() {{
+    local _CLAP_COMPLETE_INDEX=$(expr $CURRENT - 1)
+    local _CLAP_IFS=$'\n'
+
+    local completions=("${{(@f)$( \
+        _CLAP_IFS="$_CLAP_IFS" \
+        _CLAP_COMPLETE_INDEX="$_CLAP_COMPLETE_INDEX" \
+        COMPLETE="zsh" \
+        {exe} -- "${{words[@]}}" 2>/dev/null \
+    )}}")
+
+    if [[ -n $completions ]]; then
+        local -a dirs=()
+        local -a flags=()
+        local -a outputs=()
+        local completion
+        for completion in $completions; do
+            local value="${{completion%%:*}}"
+            if [[ "$value" == */ ]]; then
+                local dir_no_slash="${{value%/}}"
+                if [[ "$completion" == *:* ]]; then
+                    local desc="${{completion#*:}}"
+                    dirs+=("$dir_no_slash:$desc")
+                else
+                    dirs+=("$dir_no_slash")
+                fi
+            elif [[ "$value" == -* ]]; then
+                flags+=("$completion")
+            else
+                outputs+=("$completion")
+            fi
+        done
+        [[ -n $dirs ]] && _describe -t directories 'directories' dirs -S '/' -r '/'
+        [[ -n $outputs ]] && _describe -t outputs 'outputs' outputs
+        [[ -n $flags ]] && _describe -t options 'options' flags
+    fi
+}}
+
+compdef _clap_dynamic_completer_cv cv
+"#
+    );
+    true
+}
+
 #[tokio::main]
 async fn main() {
+    if print_grouped_zsh_completer() {
+        return;
+    }
     clap_complete::CompleteEnv::with_factory(completion_command).complete();
     let cli = Cli::parse();
     if let Err(err) = run(cli).await {
