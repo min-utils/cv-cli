@@ -69,7 +69,11 @@ async fn download_remote_image(client: &reqwest::Client, url: &str, dest_dir: &P
     let ext = ext_from_content_type(ct.as_deref());
     let mut hasher = Md5::new();
     hasher.update(url.as_bytes());
-    let hash = format!("{:x}", hasher.finalize());
+    let hash: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let filename = format!("remote_{}.{ext}", &hash[..12]);
     let file_path = dest_dir.join(filename);
     tokio::fs::write(&file_path, bytes).await.ok()?;
