@@ -1,3 +1,213 @@
-fn main() {
-    println!("Hello, world!");
+mod cli;
+mod config;
+mod converters;
+mod core;
+mod defaults_css;
+mod error;
+mod routes;
+mod ui;
+
+use std::io;
+use std::path::Path;
+
+use clap::{CommandFactory, Parser};
+
+use crate::cli::{Cli, Commands};
+use crate::config::{cmd_init, config_dir, load_defaults, read_config, resolve_alias};
+use crate::converters::mermaid::{has_mermaid_blocks, try_preprocess_mermaid};
+use crate::converters::obsidian::{
+    find_obsidian_vault_root, get_obsidian_resource_paths, has_obsidian_embeds,
+    preprocess_obsidian_embeds,
+};
+use crate::converters::{ConversionFlags, ConvertContext};
+use crate::defaults_css::{BLUE, GREEN, NC, RED};
+use crate::error::CvError;
+use crate::routes::{dispatch, required_tool, SUPPORTED_ROUTES};
+use crate::ui::spinner::with_spinner;
+
+fn ext_of(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default()
+}
+
+fn assert_tool_available(tool: &str, dry_run: bool) -> Result<(), CvError> {
+    if dry_run {
+        return Ok(());
+    }
+    if which::which(tool).is_err() {
+        return Err(CvError::cli(format!(
+            "{RED}Missing dependency:{NC} '{tool}' was not found in PATH."
+        )));
+    }
+    Ok(())
+}
+
+async fn run(cli: Cli) -> Result<(), CvError> {
+    if let Some(cmd) = cli.command {
+        match cmd {
+            Commands::Init => return cmd_init(),
+            Commands::Completions { shell } => {
+                let mut command = Cli::command();
+                clap_complete::generate(shell, &mut command, "cv", &mut io::stdout());
+                return Ok(());
+            }
+        }
+    }
+
+    if cli.list {
+        println!("{BLUE}Supported conversions:{NC}");
+        for route in SUPPORTED_ROUTES {
+            println!("- {route}");
+        }
+        return Ok(());
+    }
+
+    if cli.files.len() < 2 {
+        Cli::command().print_help().ok();
+        println!();
+        return Err(CvError::cli("Input and output files are required."));
+    }
+
+    let (input, output, multi_inputs) = if cli.files.len() > 2 {
+        let out = cli.files.last().unwrap().clone();
+        let ins = cli.files[..cli.files.len() - 1].to_vec();
+        (ins[0].clone(), out, ins)
+    } else {
+        (cli.files[0].clone(), cli.files[1].clone(), Vec::new())
+    };
+
+    if !Path::new(&input).exists() {
+        return Err(CvError::cli(format!(
+            "{RED}Error:{NC} Input file '{input}' not found."
+        )));
+    }
+
+    let is_dir = Path::new(&input).is_dir();
+    let in_ext = if is_dir {
+        "dir".to_string()
+    } else {
+        ext_of(&input)
+    };
+    let out_ext = ext_of(&output);
+    if in_ext.is_empty() || out_ext.is_empty() {
+        return Err(CvError::cli(format!(
+            "{RED}Error:{NC} Both input and output need file extensions."
+        )));
+    }
+
+    let route = format!("{in_ext}:{out_ext}");
+    let tool = required_tool(&route)
+        .ok_or_else(|| CvError::cli(format!("{RED}Unsupported conversion:{NC} {route}")))?;
+
+    let cfg_dir = config_dir();
+    let cfg = read_config(&cfg_dir);
+    let mut flags = ConversionFlags {
+        style: cli.style.clone(),
+        metadata_file: cli.metadata_file.clone(),
+        reference_doc: cli.reference_doc.clone(),
+        toc: cli.toc_override(),
+        number_sections: cli.number_sections_override(),
+        wrap: cli.wrap.map(|w| w.as_str().to_string()),
+        extract_media: cli.extract_media.clone(),
+        page_size: cli.page_size.clone(),
+    };
+
+    if let Some(ref s) = flags.style {
+        if let Some(alias) = resolve_alias(s, &cfg.styles) {
+            flags.style = Some(alias.to_string());
+        }
+    }
+    if let Some(ref r) = flags.reference_doc {
+        if let Some(alias) = resolve_alias(r, &cfg.reference_docs) {
+            flags.reference_doc = Some(alias.to_string());
+        }
+    }
+
+    let defaults = load_defaults(&route, &cfg_dir);
+    if flags.style.is_none() {
+        flags.style = defaults.css;
+    }
+    if flags.metadata_file.is_none() {
+        flags.metadata_file = defaults.metadata_file;
+    }
+    if flags.reference_doc.is_none() {
+        flags.reference_doc = defaults.reference_doc;
+    }
+    if flags.toc.is_none() {
+        flags.toc = defaults.toc;
+    }
+    if flags.number_sections.is_none() {
+        flags.number_sections = defaults.number_sections;
+    }
+    if flags.wrap.is_none() {
+        flags.wrap = defaults.wrap;
+    }
+    if flags.extract_media.is_none() {
+        flags.extract_media = defaults.extract_media;
+    }
+    if flags.page_size.is_none() {
+        flags.page_size = defaults.page_size;
+    }
+
+    let mut resource_paths = Vec::new();
+    let mut _temp_md_dir = None;
+    let mut actual_input = input.clone();
+
+    if !is_dir && matches!(in_ext.as_str(), "md" | "markdown") {
+        resource_paths = get_obsidian_resource_paths(Path::new(&input));
+        if !cli.dry_run {
+            let original = tokio::fs::read_to_string(&input).await?;
+            let mut content = original.clone();
+            if has_obsidian_embeds(&content) {
+                let abs = std::fs::canonicalize(&input).unwrap_or_else(|_| Path::new(&input).to_path_buf());
+                let input_dir = abs.parent().unwrap_or_else(|| Path::new("."));
+                let vault = find_obsidian_vault_root(input_dir);
+                content = preprocess_obsidian_embeds(&content, input_dir, vault.as_deref());
+            }
+            if has_mermaid_blocks(&content) {
+                content = try_preprocess_mermaid(&content, false).await?;
+            }
+            if content != original {
+                let td = tempfile::Builder::new().prefix("cv-md-").tempdir()?;
+                let tmp_path = td.path().join("input.md");
+                tokio::fs::write(&tmp_path, content).await?;
+                actual_input = tmp_path.to_string_lossy().into_owned();
+                _temp_md_dir = Some(td);
+            }
+        }
+    }
+
+    assert_tool_available(tool, cli.dry_run)?;
+    if let Some(parent) = Path::new(&output).parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+    }
+
+    let mut ctx = ConvertContext {
+        dry_run: cli.dry_run,
+        passthrough_args: cli.passthrough,
+        flags,
+        inputs: multi_inputs,
+        resource_paths,
+    };
+
+    let label = format!("Converting {route}...");
+    with_spinner(&label, cli.dry_run, dispatch(&route, &actual_input, &output, &mut ctx)).await?;
+
+    let suffix = if cli.dry_run { " (dry-run)" } else { "" };
+    println!("\n{GREEN}Conversion successful:{NC} {output}{suffix}");
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    if let Err(err) = run(cli).await {
+        eprintln!("{err}");
+        std::process::exit(err.exit_code());
+    }
 }
