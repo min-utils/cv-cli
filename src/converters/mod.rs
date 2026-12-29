@@ -1,8 +1,12 @@
+pub mod data;
 pub mod document;
 pub mod epub_meta;
+pub mod html;
+pub mod image;
 pub mod mermaid;
 pub mod obsidian;
 pub mod remote_images;
+pub mod spreadsheet;
 
 use std::path::Path;
 

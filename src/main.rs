@@ -24,7 +24,7 @@ use crate::converters::{ConversionFlags, ConvertContext};
 use crate::defaults_css::{BLUE, GREEN, NC, RED};
 use crate::dry_run_preview::format_dry_run_preview;
 use crate::error::CvError;
-use crate::routes::{dispatch, normalize_ext, required_tool, supported_routes};
+use crate::routes::{dispatch, is_supported, normalize_ext, required_tool, supported_routes};
 use crate::ui::spinner::with_spinner;
 
 fn ext_of(path: &str) -> String {
@@ -102,8 +102,10 @@ async fn run(cli: Cli) -> Result<(), CvError> {
     }
 
     let route = format!("{in_ext}:{out_ext}");
-    let tool = required_tool(&route)
-        .ok_or_else(|| CvError::cli(format!("{RED}Unsupported conversion:{NC} {route}")))?;
+    if !is_supported(&route) {
+        return Err(CvError::cli(format!("{RED}Unsupported conversion:{NC} {route}")));
+    }
+    let tool = required_tool(&route);
 
     let cfg_dir = config_dir();
     let cfg = read_config(&cfg_dir);
@@ -183,7 +185,9 @@ async fn run(cli: Cli) -> Result<(), CvError> {
         }
     }
 
-    assert_tool_available(tool, cli.dry_run)?;
+    if let Some(t) = tool {
+        assert_tool_available(t, cli.dry_run)?;
+    }
     if !cli.dry_run {
         if let Some(parent) = Path::new(&output).parent() {
             if !parent.as_os_str().is_empty() {

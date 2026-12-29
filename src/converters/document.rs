@@ -3,7 +3,7 @@ use std::path::Path;
 
 use regex::Regex;
 
-use crate::converters::epub_meta::{find_cover_ref, parse_opf_metadata};
+use crate::converters::epub_meta::extract_epub_info;
 use crate::converters::obsidian::{
     find_obsidian_vault_root, has_obsidian_embeds, preprocess_obsidian_embeds,
 };
@@ -223,74 +223,18 @@ pub async fn md_to_epub(input: &str, output: &str, ctx: &ConvertContext) -> Resu
 }
 
 pub async fn epub_to_md(input: &str, output: &str, ctx: &ConvertContext) -> Result<(), CvError> {
-    let tmp_dir = tempfile::Builder::new().prefix("cv-epub-").tempdir()?;
     let out_base = strip_ext(output);
     let metadata_path = format!("{out_base}-metadata.json");
 
-    if let Ok(container_xml) = run_command(
-        &[
-            "unzip".to_string(),
-            "-p".to_string(),
-            input.to_string(),
-            "META-INF/container.xml".to_string(),
-        ],
-        ctx.dry_run,
-        true,
-    )
-    .await
-    {
-        if let Some(opf_path) = Regex::new(r#"<rootfile[^>]*full-path=["']([^"']+)["']"#)
-            .ok()
-            .and_then(|re| re.captures(&container_xml))
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_string())
-        {
-            if let Ok(opf_xml) = run_command(
-                &[
-                    "unzip".to_string(),
-                    "-p".to_string(),
-                    input.to_string(),
-                    opf_path.clone(),
-                ],
-                ctx.dry_run,
-                true,
+    if !ctx.dry_run {
+        if let Some(info) = extract_epub_info(Path::new(input)) {
+            tokio::fs::write(
+                &metadata_path,
+                serde_json::to_string_pretty(&info.metadata).unwrap_or_default(),
             )
-            .await
-            {
-                if !opf_xml.is_empty() {
-                    let meta = parse_opf_metadata(&opf_xml);
-                    if !ctx.dry_run {
-                        tokio::fs::write(
-                            &metadata_path,
-                            serde_json::to_string_pretty(&meta).unwrap_or_default(),
-                        )
-                        .await?;
-                    }
-                    let opf_dir = Path::new(&opf_path)
-                        .parent()
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    if let Some((href, ext)) = find_cover_ref(&opf_xml, &opf_dir) {
-                        let _ = run_command(
-                            &[
-                                "unzip".to_string(),
-                                "-o".to_string(),
-                                input.to_string(),
-                                "-d".to_string(),
-                                tmp_dir.path().to_string_lossy().into_owned(),
-                                href.clone(),
-                            ],
-                            ctx.dry_run,
-                            false,
-                        )
-                        .await;
-                        if !ctx.dry_run {
-                            let extracted = tmp_dir.path().join(href);
-                            let _ = tokio::fs::copy(extracted, format!("{out_base}-cover.{ext}"))
-                                .await;
-                        }
-                    }
-                }
+            .await?;
+            if let Some((cover_bytes, ext)) = info.cover {
+                let _ = tokio::fs::write(format!("{out_base}-cover.{ext}"), cover_bytes).await;
             }
         }
     }

@@ -1,12 +1,16 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::converters::data::run_data_convert;
 use crate::converters::document::{
     epub_to_md, epub_to_pdf, md_to_epub, md_to_html, md_to_pdf, run_pdf_to_webp,
 };
+use crate::converters::html::run_html_to_md;
+use crate::converters::image::{is_pure_rust_image_route, run_image_convert};
+use crate::converters::spreadsheet::run_spreadsheet_to_csv;
 use crate::converters::{
-    run_ffmpeg, run_libreoffice, run_magick, run_markitdown, run_mhtml_to_image, run_pandoc,
-    run_pdftoppm, run_xlsx2csv, run_yq, sanitize_image_paths, strip_ext, ConvertContext,
+    run_ffmpeg, run_libreoffice, run_mhtml_to_image, run_pandoc, run_pdftoppm,
+    sanitize_image_paths, strip_ext, ConvertContext,
 };
 use crate::error::CvError;
 
@@ -82,13 +86,21 @@ pub fn supported_routes() -> Vec<String> {
     set.into_iter().collect()
 }
 
+pub fn is_supported(route: &str) -> bool {
+    supported_routes().iter().any(|r| r == route)
+}
+
 pub fn required_tool(route: &str) -> Option<&'static str> {
     let (src, dst) = route.split_once(':')?;
     if src == dst {
         return None;
     }
     if is_pair_in(src, dst, IMAGE_BIDIR) || (src == "svg" && IMAGE_SVG_OUT.contains(&dst)) {
-        return Some("magick");
+        return if is_pure_rust_image_route(src, dst) {
+            None
+        } else {
+            Some("magick")
+        };
     }
     if is_pair_in(src, dst, VIDEO_FMTS)
         || is_pair_in(src, dst, AUDIO_FMTS)
@@ -99,13 +111,10 @@ pub fn required_tool(route: &str) -> Option<&'static str> {
         return Some("ffmpeg");
     }
     if is_pair_in(src, dst, DATA_FMTS) {
-        return Some("yq");
+        return None;
     }
-    if route == "xlsx:csv" {
-        return Some("xlsx2csv");
-    }
-    if matches!(route, "xls:csv" | "ods:csv") {
-        return Some("soffice");
+    if matches!(route, "xlsx:csv" | "xls:csv" | "ods:csv") {
+        return None;
     }
     for group in [OFFICE_WORD, OFFICE_SHEET, OFFICE_SLIDE] {
         if is_pair_in(src, dst, group) || (group.contains(&src) && dst == "pdf") {
@@ -114,7 +123,7 @@ pub fn required_tool(route: &str) -> Option<&'static str> {
     }
     match route {
         "mhtml:png" | "mhtml:jpg" | "mhtml:webp" => Some("chromium"),
-        "html:md" => Some("markitdown"),
+        "html:md" => None,
         "pdf:png" | "pdf:jpg" | "pdf:webp" => Some("pdftoppm"),
         "dir:epub" | "doc:md" | "docx:epub" | "docx:html" | "docx:md" | "docx:txt"
         | "epub:docx" | "epub:html" | "epub:md" | "epub:pdf" | "epub:txt" | "html:txt"
@@ -137,7 +146,7 @@ pub async fn dispatch(
         return Err(CvError::cli(format!("Unsupported conversion: {route}")));
     }
     if is_pair_in(src, dst, IMAGE_BIDIR) || (src == "svg" && IMAGE_SVG_OUT.contains(&dst)) {
-        return run_magick(input, output, ctx).await;
+        return run_image_convert(input, output, src, dst, ctx).await;
     }
     if is_pair_in(src, dst, VIDEO_FMTS) {
         let args = if dst == "webm" {
@@ -170,13 +179,10 @@ pub async fn dispatch(
         .await;
     }
     if is_pair_in(src, dst, DATA_FMTS) {
-        return run_yq(input, output, src, dst, ctx).await;
+        return run_data_convert(input, output, src, dst, ctx).await;
     }
-    if route == "xlsx:csv" {
-        return run_xlsx2csv(input, output, ctx).await;
-    }
-    if matches!(route, "xls:csv" | "ods:csv") {
-        return run_libreoffice(input, output, "csv", ctx).await;
+    if matches!(route, "xlsx:csv" | "xls:csv" | "ods:csv") {
+        return run_spreadsheet_to_csv(input, output, ctx).await;
     }
     for group in [OFFICE_WORD, OFFICE_SHEET, OFFICE_SLIDE] {
         if is_pair_in(src, dst, group) || (group.contains(&src) && dst == "pdf") {
@@ -232,7 +238,7 @@ pub async fn dispatch(
             run_libreoffice(&docx_str, output, "doc", ctx).await
         }
         "md:html" => md_to_html(input, output, ctx).await,
-        "html:md" => run_markitdown(input, output, ctx).await,
+        "html:md" => run_html_to_md(input, output, ctx).await,
         "docx:html" => run_pandoc(input, output, Some("docx"), Some("html"), &[], ctx).await,
         "md:epub" | "dir:epub" => md_to_epub(input, output, ctx).await,
         "docx:epub" => {
@@ -271,17 +277,31 @@ mod tests {
     }
 
     #[test]
-    fn routes_are_sorted_unique_and_consistent_with_required_tool() {
+    fn routes_are_sorted_unique_and_consistent_with_is_supported() {
         let routes = supported_routes();
         let mut sorted = routes.clone();
         sorted.sort();
         sorted.dedup();
         assert_eq!(routes, sorted);
         for route in &routes {
-            assert!(required_tool(route).is_some(), "missing tool for {route}");
+            assert!(is_supported(route), "route not supported: {route}");
             let (src, dst) = route.split_once(':').unwrap();
             assert_ne!(src, dst, "identity route {route}");
         }
+    }
+
+    #[test]
+    fn pure_rust_routes_require_no_external_tool() {
+        for route in [
+            "json:yaml", "yaml:json", "toml:json", "json:csv", "csv:json",
+            "xlsx:csv", "xls:csv", "ods:csv", "html:md",
+            "png:jpg", "jpg:webp", "svg:png", "tiff:png",
+        ] {
+            assert!(is_supported(route), "expected route {route}");
+            assert_eq!(required_tool(route), None, "expected pure Rust for {route}");
+        }
+        assert_eq!(required_tool("heic:png"), Some("magick"));
+        assert_eq!(required_tool("mp4:mkv"), Some("ffmpeg"));
     }
 
     #[test]
@@ -293,14 +313,14 @@ mod tests {
             "pptx:odp", "odp:pptx", "md:rst", "rst:md", "md:txt", "txt:md", "md:doc", "doc:md",
             "epub:docx", "docx:epub", "epub:html", "epub:txt", "html:txt",
         ] {
-            assert!(required_tool(route).is_some(), "expected route {route}");
+            assert!(is_supported(route), "expected route {route}");
         }
     }
 
     #[test]
     fn same_extension_is_rejected() {
-        assert_eq!(required_tool("png:png"), None);
-        assert_eq!(required_tool("mp4:mp4"), None);
-        assert_eq!(required_tool("json:json"), None);
+        assert!(!is_supported("png:png"));
+        assert!(!is_supported("mp4:mp4"));
+        assert!(!is_supported("json:json"));
     }
 }

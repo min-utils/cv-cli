@@ -1,5 +1,10 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
 use regex::Regex;
 use serde::Serialize;
+use zip::ZipArchive;
 
 #[derive(Debug, Default, Serialize)]
 pub struct EpubMetadata {
@@ -74,6 +79,56 @@ pub fn find_cover_ref(opf_xml: &str, opf_dir: &str) -> Option<(String, String)> 
         format!("{opf_dir}/{href}")
     };
     Some((zip_href, ext.to_string()))
+}
+
+pub struct ExtractedEpubInfo {
+    pub metadata: EpubMetadata,
+    pub cover: Option<(Vec<u8>, String)>,
+}
+
+pub fn extract_epub_info(epub_path: &Path) -> Option<ExtractedEpubInfo> {
+    let file = File::open(epub_path).ok()?;
+    let mut archive = ZipArchive::new(file).ok()?;
+
+    let mut container_xml = String::new();
+    archive
+        .by_name("META-INF/container.xml")
+        .ok()?
+        .read_to_string(&mut container_xml)
+        .ok()?;
+
+    let opf_path = Regex::new(r#"<rootfile[^>]*full-path=["']([^"']+)["']"#)
+        .ok()?
+        .captures(&container_xml)?
+        .get(1)?
+        .as_str()
+        .to_string();
+
+    let mut opf_xml = String::new();
+    archive
+        .by_name(&opf_path)
+        .ok()?
+        .read_to_string(&mut opf_xml)
+        .ok()?;
+
+    if opf_xml.is_empty() {
+        return None;
+    }
+
+    let metadata = parse_opf_metadata(&opf_xml);
+    let opf_dir = Path::new(&opf_path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let cover = find_cover_ref(&opf_xml, &opf_dir).and_then(|(href, ext)| {
+        let mut entry = archive.by_name(&href).ok()?;
+        let mut buf = Vec::new();
+        entry.read_to_end(&mut buf).ok()?;
+        Some((buf, ext))
+    });
+
+    Some(ExtractedEpubInfo { metadata, cover })
 }
 
 #[cfg(test)]

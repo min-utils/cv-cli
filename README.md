@@ -4,27 +4,33 @@ A modular CLI file format converter (`cv`) that orchestrates system binaries to 
 
 ## Dependencies
 
-`cv` itself is a single Rust binary, and it delegates actual format conversions to external tools on your `PATH`. You only need to install the tools for the conversion routes you use.
+`cv` itself is a single Rust binary. Common conversions (structured data, spreadsheets, HTML → Markdown, EPUB metadata extraction, and standard raster/SVG images) are handled directly in pure Rust, while complex media, office, and PDF/MHTML conversions are delegated to external tools on your `PATH`. You only need to install the external tools for the conversion routes you use.
 
 ### Build Requirements
 
 - **Rust** toolchain supporting **Edition 2024** and **Cargo**
 
+### Built-in (Pure Rust — No External Binary Required)
+
+| Route | Crate(s) | Notes |
+| --- | --- | --- |
+| `json`, `yaml`, `toml`, `xml`, `csv` | `serde_json`, `serde_yaml_ng`, `toml`, `quick-xml`, `csv` | Bidirectional structured data conversion |
+| `xlsx:csv`, `xls:csv`, `ods:csv` | `calamine`, `csv` | Exports the first worksheet to CSV |
+| `html:md` | `htmd` | HTML to Markdown conversion |
+| `epub:md` metadata & cover | `zip` | Extracts `META-INF/container.xml`, OPF metadata, and cover image in-process |
+| `png`, `jpg`, `webp`, `avif`, `bmp`, `tiff`, `svg` → raster | `image`, `resvg` | Used when no extra passthrough flags are passed; falls back to `magick` for `heic`, `icns`, or passthrough flags |
+
 ### Runtime Dependencies (External Binaries)
 
 | Binary | Package / Tool | Required for | Notes |
 | --- | --- | --- | --- |
-| `magick` | ImageMagick | Image conversions (`png`, `jpg`, `webp`, `avif`, `bmp`, `tiff`, `heic`, `icns`, `svg` → raster), plus secondary conversion for `pdf:webp` and `mhtml:jpg`/`webp` | |
+| `magick` | ImageMagick | Image fallback (`heic`, `icns`, passthrough args), plus secondary conversion for `pdf:webp` and `mhtml:jpg`/`webp` | Not needed for standard raster or `svg` → raster conversions |
 | `ffmpeg` | FFmpeg | Video (`mp4`, `mkv`, `mov`, `avi`, `webm`, `flv`), audio (`mp3`, `wav`, `flac`, `m4a`, `ogg`), video ↔ `gif`, video → audio | Uses `libx264`/`aac` (or `libvpx-vp9`/`libopus` for `webm`) |
 | `pandoc` | Pandoc | Document conversions (`md`, `rst`, `txt`, `html`, `docx`, `epub`, `dir:epub`, `md:doc`, `doc:md`, `md:pdf`, `epub:pdf`) | |
 | `weasyprint` | WeasyPrint | `md:pdf`, `epub:pdf` | Invoked via `pandoc --pdf-engine=weasyprint` |
-| `soffice` | LibreOffice | Office suite conversions (`doc`/`docx`/`odt`, `xls`/`xlsx`/`ods`, `ppt`/`pptx`/`odp`, plus `*:pdf`, `xls:csv`, `ods:csv`, and intermediate step for `doc:md`/`md:doc`) | Run in `--headless` mode |
-| `yq` | `yq` (mikefarah/yq) | Data conversions between `json`, `yaml`, `toml`, `xml`, `csv` | Uses `-p <in> -o <out>` syntax |
-| `xlsx2csv` | `xlsx2csv` | `xlsx:csv` | |
-| `markitdown` | `markitdown` | `html:md` | |
+| `soffice` | LibreOffice | Office suite conversions (`doc`/`docx`/`odt`, `xls`/`xlsx`/`ods`, `ppt`/`pptx`/`odp`, plus `*:pdf`, and intermediate step for `doc:md`/`md:doc`) | Run in `--headless` mode |
 | `pdftoppm` | Poppler | `pdf:png`, `pdf:jpg`, `pdf:webp` | Renders at 200 DPI; `pdf:webp` also uses `magick` |
 | `chromium` | Chromium | `mhtml:png`, `mhtml:jpg`, `mhtml:webp` | Controlled headless via DevTools WebSocket; `jpg`/`webp` also use `magick` |
-| `unzip` | Info-ZIP `unzip` | `epub:md` (optional metadata & cover extraction) | Extracts `META-INF/container.xml`, OPF metadata, and cover image |
 | `mmdr` | Mermaid renderer | Optional Mermaid diagram preprocessing | Skipped automatically with a warning if not found on `PATH` |
 
 ## Installation
