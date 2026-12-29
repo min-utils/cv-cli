@@ -297,3 +297,95 @@ pub async fn epub_to_md(input: &str, output: &str, ctx: &ConvertContext) -> Resu
 
     run_pandoc(input, output, Some("epub"), Some("markdown"), &[], ctx).await
 }
+
+pub async fn run_pdf_to_webp(
+    input: &str,
+    output: &str,
+    ctx: &ConvertContext,
+) -> Result<(), CvError> {
+    let suffix = ".webp";
+    let prefix = if output.to_ascii_lowercase().ends_with(suffix) {
+        &output[..output.len() - suffix.len()]
+    } else {
+        output
+    };
+    let tmp_dir = if ctx.dry_run {
+        None
+    } else {
+        Some(tempfile::Builder::new().prefix("cv-pdf-webp-").tempdir()?)
+    };
+    let tmp_prefix = match &tmp_dir {
+        Some(td) => td.path().join("page").to_string_lossy().into_owned(),
+        None => format!("{prefix}-page"),
+    };
+    let mut ppm_args = vec![
+        "pdftoppm".to_string(),
+        "-r".to_string(),
+        "200".to_string(),
+        "-png".to_string(),
+    ];
+    ppm_args.extend(ctx.passthrough_args.iter().cloned());
+    ppm_args.push(input.to_string());
+    ppm_args.push(tmp_prefix.clone());
+    run_command(&ppm_args, ctx.dry_run, false).await?;
+
+    if ctx.dry_run {
+        run_command(
+            &[
+                "magick".to_string(),
+                format!("{tmp_prefix}.png"),
+                output.to_string(),
+            ],
+            true,
+            false,
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let td_path = tmp_dir.as_ref().unwrap().path();
+    let mut pages = Vec::new();
+    let mut entries = tokio::fs::read_dir(td_path).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("png") {
+            pages.push(path);
+        }
+    }
+    pages.sort();
+    for page in pages {
+        let stem = page.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let page_suffix = stem.strip_prefix("page").unwrap_or("");
+        let out_path = format!("{prefix}{page_suffix}.webp");
+        run_command(
+            &[
+                "magick".to_string(),
+                page.to_string_lossy().into_owned(),
+                out_path,
+            ],
+            false,
+            false,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::converters::ConversionFlags;
+
+    #[tokio::test]
+    async fn pdf_to_webp_dry_run_succeeds() {
+        let ctx = ConvertContext {
+            dry_run: true,
+            passthrough_args: vec![],
+            flags: ConversionFlags::default(),
+            inputs: vec![],
+            resource_paths: vec![],
+        };
+        let res = run_pdf_to_webp("sample.pdf", "out.webp", &ctx).await;
+        assert!(res.is_ok());
+    }
+}

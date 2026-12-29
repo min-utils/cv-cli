@@ -1,45 +1,125 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::converters::document::{epub_to_md, epub_to_pdf, md_to_epub, md_to_html, md_to_pdf};
+use crate::converters::document::{
+    epub_to_md, epub_to_pdf, md_to_epub, md_to_html, md_to_pdf, run_pdf_to_webp,
+};
 use crate::converters::{
     run_ffmpeg, run_libreoffice, run_magick, run_markitdown, run_mhtml_to_image, run_pandoc,
     run_pdftoppm, run_xlsx2csv, run_yq, sanitize_image_paths, strip_ext, ConvertContext,
 };
 use crate::error::CvError;
 
-pub const SUPPORTED_ROUTES: &[&str] = &[
-    "avi:mp4", "avif:jpg", "avif:png", "avif:webp", "bmp:png", "csv:json", "dir:epub", "doc:md",
-    "doc:pdf", "docx:epub", "docx:html", "docx:md", "docx:pdf", "docx:txt", "epub:md", "epub:pdf",
-    "flac:mp3", "flv:mp4", "gif:mp4", "heic:jpg", "html:md", "icns:png", "jpg:avif", "jpg:png",
-    "jpg:webp", "json:csv", "json:toml", "json:yaml", "m4a:mp3", "md:docx", "md:epub", "md:html",
-    "md:pdf", "mhtml:jpg", "mhtml:png", "mhtml:webp", "mkv:mp4", "mkv:webm", "mov:mp4", "mp3:ogg",
-    "mp3:wav", "mp4:mkv", "mp4:mp3", "mp4:webm", "odp:pdf", "ods:pdf", "odt:pdf", "ogg:mp3",
-    "pdf:jpg", "pdf:png", "pdf:webp", "png:avif", "png:jpg", "png:webp", "pptx:pdf", "ppt:pdf",
-    "rst:md", "svg:png", "tiff:png", "toml:json", "toml:yaml", "txt:md", "wav:mp3", "webm:mp4",
-    "webp:avif", "webp:jpg", "webp:png", "xls:pdf", "xlsx:csv", "xlsx:pdf", "xml:json",
-    "yaml:json", "yaml:toml",
+const IMAGE_BIDIR: &[&str] = &["png", "jpg", "webp", "avif", "bmp", "tiff", "heic", "icns"];
+const IMAGE_SVG_OUT: &[&str] = &["png", "jpg", "webp", "avif"];
+const VIDEO_FMTS: &[&str] = &["mp4", "mkv", "mov", "avi", "webm", "flv"];
+const AUDIO_FMTS: &[&str] = &["mp3", "wav", "flac", "m4a", "ogg"];
+const DATA_FMTS: &[&str] = &["json", "yaml", "toml", "xml", "csv"];
+const OFFICE_WORD: &[&str] = &["doc", "docx", "odt"];
+const OFFICE_SHEET: &[&str] = &["xls", "xlsx", "ods"];
+const OFFICE_SLIDE: &[&str] = &["ppt", "pptx", "odp"];
+
+const EXPLICIT_ROUTES: &[&str] = &[
+    "dir:epub", "doc:md", "docx:epub", "docx:html", "docx:md", "docx:txt", "epub:docx",
+    "epub:html", "epub:md", "epub:pdf", "epub:txt", "html:md", "html:txt", "md:doc", "md:docx",
+    "md:epub", "md:html", "md:pdf", "md:rst", "md:txt", "mhtml:jpg", "mhtml:png", "mhtml:webp",
+    "pdf:jpg", "pdf:png", "pdf:webp", "rst:md", "txt:md",
 ];
 
-pub fn required_tool(route: &str) -> Option<&'static str> {
-    match route {
-        "mp4:mkv" | "mkv:mp4" | "mov:mp4" | "avi:mp4" | "webm:mp4" | "flv:mp4" | "mp4:webm"
-        | "mkv:webm" | "mp4:mp3" | "wav:mp3" | "flac:mp3" | "m4a:mp3" | "ogg:mp3" | "mp3:wav"
-        | "mp3:ogg" | "gif:mp4" => Some("ffmpeg"),
-        "png:jpg" | "svg:png" | "jpg:png" | "webp:png" | "heic:jpg" | "png:webp" | "jpg:webp"
-        | "webp:jpg" | "tiff:png" | "bmp:png" | "icns:png" | "avif:png" | "avif:jpg"
-        | "avif:webp" | "png:avif" | "jpg:avif" | "webp:avif" => Some("magick"),
-        "mhtml:png" | "mhtml:jpg" | "mhtml:webp" => Some("chromium"),
-        "md:pdf" | "md:docx" | "doc:md" | "docx:md" | "md:html" | "docx:html" | "txt:md"
-        | "rst:md" | "md:epub" | "dir:epub" | "docx:epub" | "epub:md" | "epub:pdf" | "docx:txt" => {
-            Some("pandoc")
+pub fn normalize_ext(ext: &str) -> &str {
+    match ext {
+        "jpeg" => "jpg",
+        "markdown" => "md",
+        "yml" => "yaml",
+        "htm" => "html",
+        "tif" => "tiff",
+        _ => ext,
+    }
+}
+
+fn is_pair_in(src: &str, dst: &str, list: &[&str]) -> bool {
+    src != dst && list.contains(&src) && list.contains(&dst)
+}
+
+fn push_pairs(set: &mut BTreeSet<String>, list: &[&str]) {
+    for &src in list {
+        for &dst in list {
+            if src != dst {
+                set.insert(format!("{src}:{dst}"));
+            }
         }
+    }
+}
+
+pub fn supported_routes() -> Vec<String> {
+    let mut set = BTreeSet::new();
+    push_pairs(&mut set, IMAGE_BIDIR);
+    for &dst in IMAGE_SVG_OUT {
+        set.insert(format!("svg:{dst}"));
+    }
+    push_pairs(&mut set, VIDEO_FMTS);
+    push_pairs(&mut set, AUDIO_FMTS);
+    for &v in VIDEO_FMTS {
+        for &a in AUDIO_FMTS {
+            set.insert(format!("{v}:{a}"));
+        }
+        set.insert(format!("{v}:gif"));
+        set.insert(format!("gif:{v}"));
+    }
+    push_pairs(&mut set, DATA_FMTS);
+    for group in [OFFICE_WORD, OFFICE_SHEET, OFFICE_SLIDE] {
+        push_pairs(&mut set, group);
+        for &fmt in group {
+            set.insert(format!("{fmt}:pdf"));
+        }
+    }
+    for &fmt in OFFICE_SHEET {
+        set.insert(format!("{fmt}:csv"));
+    }
+    for &r in EXPLICIT_ROUTES {
+        set.insert(r.to_string());
+    }
+    set.into_iter().collect()
+}
+
+pub fn required_tool(route: &str) -> Option<&'static str> {
+    let (src, dst) = route.split_once(':')?;
+    if src == dst {
+        return None;
+    }
+    if is_pair_in(src, dst, IMAGE_BIDIR) || (src == "svg" && IMAGE_SVG_OUT.contains(&dst)) {
+        return Some("magick");
+    }
+    if is_pair_in(src, dst, VIDEO_FMTS)
+        || is_pair_in(src, dst, AUDIO_FMTS)
+        || (VIDEO_FMTS.contains(&src) && AUDIO_FMTS.contains(&dst))
+        || (VIDEO_FMTS.contains(&src) && dst == "gif")
+        || (src == "gif" && VIDEO_FMTS.contains(&dst))
+    {
+        return Some("ffmpeg");
+    }
+    if is_pair_in(src, dst, DATA_FMTS) {
+        return Some("yq");
+    }
+    if route == "xlsx:csv" {
+        return Some("xlsx2csv");
+    }
+    if matches!(route, "xls:csv" | "ods:csv") {
+        return Some("soffice");
+    }
+    for group in [OFFICE_WORD, OFFICE_SHEET, OFFICE_SLIDE] {
+        if is_pair_in(src, dst, group) || (group.contains(&src) && dst == "pdf") {
+            return Some("soffice");
+        }
+    }
+    match route {
+        "mhtml:png" | "mhtml:jpg" | "mhtml:webp" => Some("chromium"),
         "html:md" => Some("markitdown"),
-        "docx:pdf" | "xlsx:pdf" | "pptx:pdf" | "odt:pdf" | "ods:pdf" | "odp:pdf" | "doc:pdf"
-        | "xls:pdf" | "ppt:pdf" => Some("soffice"),
-        "xlsx:csv" => Some("xlsx2csv"),
         "pdf:png" | "pdf:jpg" | "pdf:webp" => Some("pdftoppm"),
-        "json:yaml" | "yaml:json" | "toml:json" | "yaml:toml" | "toml:yaml" | "json:toml"
-        | "json:csv" | "csv:json" | "xml:json" => Some("yq"),
+        "dir:epub" | "doc:md" | "docx:epub" | "docx:html" | "docx:md" | "docx:txt"
+        | "epub:docx" | "epub:html" | "epub:md" | "epub:pdf" | "epub:txt" | "html:txt"
+        | "md:doc" | "md:docx" | "md:epub" | "md:html" | "md:pdf" | "md:rst" | "md:txt"
+        | "rst:md" | "txt:md" => Some("pandoc"),
         _ => None,
     }
 }
@@ -50,34 +130,70 @@ pub async fn dispatch(
     output: &str,
     ctx: &mut ConvertContext,
 ) -> Result<(), CvError> {
+    let (src, dst) = route
+        .split_once(':')
+        .ok_or_else(|| CvError::cli(format!("Unsupported conversion: {route}")))?;
+    if src == dst {
+        return Err(CvError::cli(format!("Unsupported conversion: {route}")));
+    }
+    if is_pair_in(src, dst, IMAGE_BIDIR) || (src == "svg" && IMAGE_SVG_OUT.contains(&dst)) {
+        return run_magick(input, output, ctx).await;
+    }
+    if is_pair_in(src, dst, VIDEO_FMTS) {
+        let args = if dst == "webm" {
+            &["-c:v", "libvpx-vp9", "-c:a", "libopus"][..]
+        } else {
+            &["-c:v", "libx264", "-c:a", "aac"][..]
+        };
+        return run_ffmpeg(input, output, args, ctx).await;
+    }
+    if is_pair_in(src, dst, AUDIO_FMTS)
+        || (VIDEO_FMTS.contains(&src) && AUDIO_FMTS.contains(&dst))
+    {
+        let args = if dst == "mp3" {
+            &["-vn", "-b:a", "192k"][..]
+        } else {
+            &["-vn"][..]
+        };
+        return run_ffmpeg(input, output, args, ctx).await;
+    }
+    if VIDEO_FMTS.contains(&src) && dst == "gif" {
+        return run_ffmpeg(input, output, &[], ctx).await;
+    }
+    if src == "gif" && VIDEO_FMTS.contains(&dst) {
+        return run_ffmpeg(
+            input,
+            output,
+            &["-movflags", "+faststart", "-pix_fmt", "yuv420p"],
+            ctx,
+        )
+        .await;
+    }
+    if is_pair_in(src, dst, DATA_FMTS) {
+        return run_yq(input, output, src, dst, ctx).await;
+    }
+    if route == "xlsx:csv" {
+        return run_xlsx2csv(input, output, ctx).await;
+    }
+    if matches!(route, "xls:csv" | "ods:csv") {
+        return run_libreoffice(input, output, "csv", ctx).await;
+    }
+    for group in [OFFICE_WORD, OFFICE_SHEET, OFFICE_SLIDE] {
+        if is_pair_in(src, dst, group) || (group.contains(&src) && dst == "pdf") {
+            return run_libreoffice(input, output, dst, ctx).await;
+        }
+    }
+
     match route {
-        "mp4:mkv" | "mkv:mp4" | "mov:mp4" | "avi:mp4" | "webm:mp4" | "flv:mp4" => {
-            run_ffmpeg(input, output, &["-c:v", "libx264", "-c:a", "aac"], ctx).await
-        }
-        "mp4:webm" | "mkv:webm" => {
-            run_ffmpeg(input, output, &["-c:v", "libvpx-vp9", "-c:a", "libopus"], ctx).await
-        }
-        "mp4:mp3" | "wav:mp3" | "flac:mp3" | "m4a:mp3" | "ogg:mp3" => {
-            run_ffmpeg(input, output, &["-vn", "-b:a", "192k"], ctx).await
-        }
-        "mp3:wav" | "mp3:ogg" => run_ffmpeg(input, output, &["-vn"], ctx).await,
-        "gif:mp4" => {
-            run_ffmpeg(
-                input,
-                output,
-                &["-movflags", "+faststart", "-pix_fmt", "yuv420p"],
-                ctx,
-            )
-            .await
-        }
-        "png:jpg" | "svg:png" | "jpg:png" | "webp:png" | "heic:jpg" | "png:webp" | "jpg:webp"
-        | "webp:jpg" | "tiff:png" | "bmp:png" | "icns:png" | "avif:png" | "avif:jpg"
-        | "avif:webp" | "png:avif" | "jpg:avif" | "webp:avif" => run_magick(input, output, ctx).await,
         "mhtml:png" => run_mhtml_to_image(input, output, "png", ctx).await,
         "mhtml:jpg" => run_mhtml_to_image(input, output, "jpg", ctx).await,
         "mhtml:webp" => run_mhtml_to_image(input, output, "webp", ctx).await,
         "md:pdf" => md_to_pdf(input, output, ctx).await,
         "md:docx" | "docx:md" | "txt:md" => run_pandoc(input, output, None, None, &[], ctx).await,
+        "md:rst" => run_pandoc(input, output, Some("markdown"), Some("rst"), &[], ctx).await,
+        "rst:md" => run_pandoc(input, output, Some("rst"), Some("markdown"), &[], ctx).await,
+        "md:txt" => run_pandoc(input, output, Some("markdown"), Some("plain"), &[], ctx).await,
+        "html:txt" => run_pandoc(input, output, Some("html"), Some("plain"), &[], ctx).await,
         "doc:md" => {
             let td = tempfile::Builder::new().prefix("cv-doc-").tempdir()?;
             let stem = Path::new(input)
@@ -91,10 +207,20 @@ pub async fn dispatch(
             let media_dir = format!("{}_media/", strip_ext(output));
             sanitize_image_paths(output, Some(&media_dir), ctx.dry_run).await
         }
+        "md:doc" => {
+            let td = tempfile::Builder::new().prefix("cv-md-doc-").tempdir()?;
+            let stem = Path::new(input)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc");
+            let docx_path = td.path().join(format!("{stem}.docx"));
+            let docx_str = docx_path.to_string_lossy().into_owned();
+            run_pandoc(input, &docx_str, None, None, &[], ctx).await?;
+            run_libreoffice(&docx_str, output, "doc", ctx).await
+        }
         "md:html" => md_to_html(input, output, ctx).await,
         "html:md" => run_markitdown(input, output, ctx).await,
         "docx:html" => run_pandoc(input, output, Some("docx"), Some("html"), &[], ctx).await,
-        "rst:md" => run_pandoc(input, output, Some("rst"), Some("markdown"), &[], ctx).await,
         "md:epub" | "dir:epub" => md_to_epub(input, output, ctx).await,
         "docx:epub" => {
             let title = Path::new(output)
@@ -106,22 +232,62 @@ pub async fn dispatch(
         }
         "epub:md" => epub_to_md(input, output, ctx).await,
         "epub:pdf" => epub_to_pdf(input, output, ctx).await,
-        "docx:pdf" | "xlsx:pdf" | "pptx:pdf" | "odt:pdf" | "ods:pdf" | "odp:pdf" | "doc:pdf"
-        | "xls:pdf" | "ppt:pdf" => run_libreoffice(input, output, "pdf", ctx).await,
+        "epub:docx" => run_pandoc(input, output, Some("epub"), Some("docx"), &[], ctx).await,
+        "epub:html" => run_pandoc(input, output, Some("epub"), Some("html"), &[], ctx).await,
+        "epub:txt" => run_pandoc(input, output, Some("epub"), Some("plain"), &[], ctx).await,
         "docx:txt" => run_pandoc(input, output, Some("docx"), Some("plain"), &[], ctx).await,
-        "xlsx:csv" => run_xlsx2csv(input, output, ctx).await,
         "pdf:png" => run_pdftoppm(input, output, "png", "png", ctx).await,
         "pdf:jpg" => run_pdftoppm(input, output, "jpeg", "jpg", ctx).await,
-        "pdf:webp" => run_pdftoppm(input, output, "png", "webp", ctx).await,
-        "json:yaml" => run_yq(input, output, "json", "yaml", ctx).await,
-        "yaml:json" => run_yq(input, output, "yaml", "json", ctx).await,
-        "toml:json" => run_yq(input, output, "toml", "json", ctx).await,
-        "yaml:toml" => run_yq(input, output, "yaml", "toml", ctx).await,
-        "toml:yaml" => run_yq(input, output, "toml", "yaml", ctx).await,
-        "json:toml" => run_yq(input, output, "json", "toml", ctx).await,
-        "json:csv" => run_yq(input, output, "json", "csv", ctx).await,
-        "csv:json" => run_yq(input, output, "csv", "json", ctx).await,
-        "xml:json" => run_yq(input, output, "xml", "json", ctx).await,
+        "pdf:webp" => run_pdf_to_webp(input, output, ctx).await,
         _ => Err(CvError::cli(format!("Unsupported conversion: {route}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_common_extension_aliases() {
+        assert_eq!(normalize_ext("jpeg"), "jpg");
+        assert_eq!(normalize_ext("markdown"), "md");
+        assert_eq!(normalize_ext("yml"), "yaml");
+        assert_eq!(normalize_ext("htm"), "html");
+        assert_eq!(normalize_ext("tif"), "tiff");
+        assert_eq!(normalize_ext("png"), "png");
+    }
+
+    #[test]
+    fn routes_are_sorted_unique_and_consistent_with_required_tool() {
+        let routes = supported_routes();
+        let mut sorted = routes.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(routes, sorted);
+        for route in &routes {
+            assert!(required_tool(route).is_some(), "missing tool for {route}");
+            let (src, dst) = route.split_once(':').unwrap();
+            assert_ne!(src, dst, "identity route {route}");
+        }
+    }
+
+    #[test]
+    fn key_bidirectional_routes_are_supported() {
+        for route in [
+            "heic:png", "png:heic", "tiff:webp", "webp:tiff", "mp4:mov", "mov:mp4", "mp4:gif",
+            "gif:mp4", "mp3:flac", "flac:mp3", "wav:ogg", "ogg:wav", "mkv:mp3", "json:xml",
+            "xml:json", "yaml:csv", "csv:yaml", "docx:odt", "odt:docx", "xlsx:ods", "ods:xlsx",
+            "pptx:odp", "odp:pptx", "md:rst", "rst:md", "md:txt", "txt:md", "md:doc", "doc:md",
+            "epub:docx", "docx:epub", "epub:html", "epub:txt", "html:txt",
+        ] {
+            assert!(required_tool(route).is_some(), "expected route {route}");
+        }
+    }
+
+    #[test]
+    fn same_extension_is_rejected() {
+        assert_eq!(required_tool("png:png"), None);
+        assert_eq!(required_tool("mp4:mp4"), None);
+        assert_eq!(required_tool("json:json"), None);
     }
 }

@@ -22,15 +22,16 @@ use crate::converters::obsidian::{
 use crate::converters::{ConversionFlags, ConvertContext};
 use crate::defaults_css::{BLUE, GREEN, NC, RED};
 use crate::error::CvError;
-use crate::routes::{dispatch, required_tool, SUPPORTED_ROUTES};
+use crate::routes::{dispatch, normalize_ext, required_tool, supported_routes};
 use crate::ui::spinner::with_spinner;
 
 fn ext_of(path: &str) -> String {
-    Path::new(path)
+    let raw = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    normalize_ext(&raw).to_string()
 }
 
 fn assert_tool_available(tool: &str, dry_run: bool) -> Result<(), CvError> {
@@ -59,7 +60,7 @@ async fn run(cli: Cli) -> Result<(), CvError> {
 
     if cli.list {
         println!("{BLUE}Supported conversions:{NC}");
-        for route in SUPPORTED_ROUTES {
+        for route in supported_routes() {
             println!("- {route}");
         }
         return Ok(());
