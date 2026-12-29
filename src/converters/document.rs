@@ -110,8 +110,8 @@ pub async fn md_to_epub(input: &str, output: &str, ctx: &ConvertContext) -> Resu
 
     let mut has_title = false;
     let mut has_cover = false;
-    if let Some(ref mf) = metadata_file {
-        if let Ok(content) = tokio::fs::read_to_string(mf).await {
+    if let Some(ref mf) = metadata_file
+        && let Ok(content) = tokio::fs::read_to_string(mf).await {
             if mf.ends_with(".json") {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
                     has_title = v.get("title").is_some();
@@ -124,7 +124,6 @@ pub async fn md_to_epub(input: &str, output: &str, ctx: &ConvertContext) -> Resu
                     .is_match(&content);
             }
         }
-    }
 
     let mut cover_image = None;
     if !has_cover {
@@ -226,8 +225,8 @@ pub async fn epub_to_md(input: &str, output: &str, ctx: &ConvertContext) -> Resu
     let out_base = strip_ext(output);
     let metadata_path = format!("{out_base}-metadata.json");
 
-    if !ctx.dry_run {
-        if let Some(info) = extract_epub_info(Path::new(input)) {
+    if !ctx.dry_run
+        && let Some(info) = extract_epub_info(Path::new(input)) {
             tokio::fs::write(
                 &metadata_path,
                 serde_json::to_string_pretty(&info.metadata).unwrap_or_default(),
@@ -237,7 +236,6 @@ pub async fn epub_to_md(input: &str, output: &str, ctx: &ConvertContext) -> Resu
                 let _ = tokio::fs::write(format!("{out_base}-cover.{ext}"), cover_bytes).await;
             }
         }
-    }
 
     run_pandoc(input, output, Some("epub"), Some("markdown"), &[], ctx).await
 }

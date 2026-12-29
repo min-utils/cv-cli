@@ -201,11 +201,22 @@ fn dynamic_output_completion_handles_three_modes() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
 
-    // 1. Empty output -> <input_stem>.<ext>
+    // 1. Empty output -> <input_stem>.<ext>, without flags (--dry-run, --help, etc.)
     let empty_out = run_complete(&["cv", "note.md", ""], "2");
     assert!(
         empty_out.contains("note.pdf"),
         "empty output should suggest note.pdf: {empty_out}"
+    );
+    assert!(
+        !empty_out.contains("--dry-run"),
+        "empty output should not suggest flags without leading '-': {empty_out}"
+    );
+
+    // 1b. Leading '-' or '--' -> shows flags
+    let flag_out = run_complete(&["cv", "note.md", "--"], "2");
+    assert!(
+        flag_out.contains("--dry-run"),
+        "leading '--' should suggest flags: {flag_out}"
     );
 
     // 2. Output stem given -> <stem>.<ext>

@@ -77,9 +77,9 @@ async fn wait_for_page_ws_url(port: u16, page_url: &str) -> Result<String, CvErr
     let start = Instant::now();
 
     while start.elapsed() < Duration::from_secs(5) {
-        if let Ok(resp) = client.get(&endpoint).send().await {
-            if let Ok(targets) = resp.json::<Vec<ChromeJsonTarget>>().await {
-                if let Some(url) = targets.into_iter().find_map(|t| {
+        if let Ok(resp) = client.get(&endpoint).send().await
+            && let Ok(targets) = resp.json::<Vec<ChromeJsonTarget>>().await
+                && let Some(url) = targets.into_iter().find_map(|t| {
                     if t.target_type.as_deref() == Some("page")
                         && t.url.as_deref() == Some(page_url)
                     {
@@ -90,8 +90,6 @@ async fn wait_for_page_ws_url(port: u16, page_url: &str) -> Result<String, CvErr
                 }) {
                     return Ok(url);
                 }
-            }
-        }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 

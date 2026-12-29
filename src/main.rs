@@ -37,14 +37,13 @@ fn ext_of(path: &str) -> String {
 }
 
 fn resolve_output_shorthand(input: &str, output: &str) -> String {
-    if let Some(ext) = output.strip_prefix('.') {
-        if !ext.is_empty() && !ext.contains('/') && !ext.contains('.') {
+    if let Some(ext) = output.strip_prefix('.')
+        && !ext.is_empty() && !ext.contains('/') && !ext.contains('.') {
             return Path::new(input)
                 .with_extension(ext)
                 .to_string_lossy()
                 .into_owned();
         }
-    }
     output.to_string()
 }
 
@@ -133,16 +132,14 @@ async fn run(cli: Cli) -> Result<(), CvError> {
         page_size: cli.page_size.clone(),
     };
 
-    if let Some(ref s) = flags.style {
-        if let Some(alias) = resolve_alias(s, &cfg.styles) {
+    if let Some(ref s) = flags.style
+        && let Some(alias) = resolve_alias(s, &cfg.styles) {
             flags.style = Some(alias.to_string());
         }
-    }
-    if let Some(ref r) = flags.reference_doc {
-        if let Some(alias) = resolve_alias(r, &cfg.reference_docs) {
+    if let Some(ref r) = flags.reference_doc
+        && let Some(alias) = resolve_alias(r, &cfg.reference_docs) {
             flags.reference_doc = Some(alias.to_string());
         }
-    }
 
     let defaults = load_defaults(&route, &cfg_dir);
     if flags.style.is_none() {
@@ -201,13 +198,11 @@ async fn run(cli: Cli) -> Result<(), CvError> {
     if let Some(t) = tool {
         assert_tool_available(t, cli.dry_run)?;
     }
-    if !cli.dry_run {
-        if let Some(parent) = Path::new(&output).parent() {
-            if !parent.as_os_str().is_empty() {
+    if !cli.dry_run
+        && let Some(parent) = Path::new(&output).parent()
+            && !parent.as_os_str().is_empty() {
                 tokio::fs::create_dir_all(parent).await?;
             }
-        }
-    }
 
     let mut ctx = ConvertContext {
         dry_run: cli.dry_run,
@@ -233,9 +228,33 @@ async fn run(cli: Cli) -> Result<(), CvError> {
     Ok(())
 }
 
+fn completion_command() -> clap::Command {
+    let cmd = Cli::command();
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(dd) = args.iter().position(|a| a == "--") {
+        let index: Option<usize> = std::env::var("_CLAP_COMPLETE_INDEX")
+            .ok()
+            .and_then(|s| s.parse().ok());
+        let cur = index
+            .and_then(|i| args.get(dd + 1 + i))
+            .map(String::as_str)
+            .unwrap_or("");
+        if !cur.starts_with('-') {
+            return cmd.mut_args(|arg| {
+                if arg.is_positional() {
+                    arg
+                } else {
+                    arg.hide(true)
+                }
+            });
+        }
+    }
+    cmd
+}
+
 #[tokio::main]
 async fn main() {
-    clap_complete::CompleteEnv::with_factory(Cli::command).complete();
+    clap_complete::CompleteEnv::with_factory(completion_command).complete();
     let cli = Cli::parse();
     if let Err(err) = run(cli).await {
         eprintln!("{err}");

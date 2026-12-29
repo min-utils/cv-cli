@@ -73,11 +73,10 @@ pub fn load_defaults(route: &str, dir: &Path) -> RouteDefaults {
 
     let cfg = read_config(dir);
     if let Some(route_cfg) = cfg.defaults.get(route) {
-        if let Some(css) = &route_cfg.css {
-            if let Some(resolved) = resolve_style_path(css) {
+        if let Some(css) = &route_cfg.css
+            && let Some(resolved) = resolve_style_path(css) {
                 result.css = Some(resolved);
             }
-        }
         if route_cfg.page_size.is_some() {
             result.page_size = route_cfg.page_size.clone();
         }

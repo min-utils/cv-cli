@@ -35,11 +35,10 @@ pub fn get_obsidian_resource_paths(input_path: &Path) -> Vec<String> {
     let abs = std::fs::canonicalize(input_path).unwrap_or_else(|_| input_path.to_path_buf());
     let input_dir = abs.parent().unwrap_or_else(|| Path::new("."));
     let mut paths = vec![input_dir.to_string_lossy().into_owned()];
-    if let Some(vault_root) = find_obsidian_vault_root(input_dir) {
-        if vault_root != input_dir {
+    if let Some(vault_root) = find_obsidian_vault_root(input_dir)
+        && vault_root != input_dir {
             paths.push(vault_root.to_string_lossy().into_owned());
         }
-    }
     paths
 }
 

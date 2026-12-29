@@ -157,13 +157,11 @@ pub async fn run_pandoc(
     if let Some(meta) = &flags.metadata_file {
         args.push(format!("--metadata-file={meta}"));
     }
-    if is_docx {
-        if let Some(ref_doc) = &flags.reference_doc {
-            if let Some(resolved) = resolve_style_path(ref_doc) {
+    if is_docx
+        && let Some(ref_doc) = &flags.reference_doc
+            && let Some(resolved) = resolve_style_path(ref_doc) {
                 args.push(format!("--reference-doc={resolved}"));
             }
-        }
-    }
     if flags.toc == Some(true) {
         args.push("--toc".to_string());
     }
@@ -173,18 +171,16 @@ pub async fn run_pandoc(
     if let Some(wrap) = &flags.wrap {
         args.push(format!("--wrap={wrap}"));
     }
-    if is_pdf {
-        if let Some(ps) = &flags.page_size {
+    if is_pdf
+        && let Some(ps) = &flags.page_size {
             args.push("-V".to_string());
             args.push(format!("papersize:{ps}"));
         }
-    }
-    if let Some(style) = &flags.style {
-        if let Some(resolved) = resolve_style_path(style) {
+    if let Some(style) = &flags.style
+        && let Some(resolved) = resolve_style_path(style) {
             args.push("--css".to_string());
             args.push(resolved);
         }
-    }
     if let Some(ref md) = media_dir {
         args.push(format!("--extract-media={md}"));
     }
@@ -200,11 +196,10 @@ pub async fn run_pandoc(
     run_command(&args, ctx.dry_run, false).await?;
     sanitize_image_paths(output, media_dir.as_deref(), ctx.dry_run).await?;
 
-    if !user_requested_media && !ctx.dry_run {
-        if let Some(md) = media_dir {
+    if !user_requested_media && !ctx.dry_run
+        && let Some(md) = media_dir {
             let _ = tokio::fs::remove_dir_all(md).await;
         }
-    }
     Ok(())
 }
 
@@ -239,58 +234,6 @@ pub async fn run_libreoffice(
         if generated != Path::new(output) {
             tokio::fs::rename(generated, output).await?;
         }
-    }
-    Ok(())
-}
-
-pub async fn run_xlsx2csv(input: &str, output: &str, ctx: &ConvertContext) -> Result<(), CvError> {
-    let mut args = vec!["xlsx2csv".to_string()];
-    args.extend(ctx.passthrough_args.iter().cloned());
-    args.push(input.to_string());
-    let text = run_command(&args, ctx.dry_run, true).await?;
-    if !ctx.dry_run {
-        tokio::fs::write(output, text).await?;
-    }
-    Ok(())
-}
-
-pub async fn run_markitdown(
-    input: &str,
-    output: &str,
-    ctx: &ConvertContext,
-) -> Result<(), CvError> {
-    let mut args = vec!["markitdown".to_string()];
-    args.extend(ctx.passthrough_args.iter().cloned());
-    args.push(input.to_string());
-    let text = run_command(&args, ctx.dry_run, true).await?;
-    if !ctx.dry_run {
-        let re = Regex::new(r"(\S)\r?\n(\S)").unwrap();
-        let cleaned = re.replace_all(&text, "$1 $2").into_owned();
-        tokio::fs::write(output, cleaned).await?;
-    }
-    Ok(())
-}
-
-pub async fn run_yq(
-    input: &str,
-    output: &str,
-    in_fmt: &str,
-    out_fmt: &str,
-    ctx: &ConvertContext,
-) -> Result<(), CvError> {
-    let mut args = vec![
-        "yq".to_string(),
-        "-p".to_string(),
-        in_fmt.to_string(),
-        "-o".to_string(),
-        out_fmt.to_string(),
-    ];
-    args.extend(ctx.passthrough_args.iter().cloned());
-    args.push(".".to_string());
-    args.push(input.to_string());
-    let text = run_command(&args, ctx.dry_run, true).await?;
-    if !ctx.dry_run {
-        tokio::fs::write(output, text).await?;
     }
     Ok(())
 }

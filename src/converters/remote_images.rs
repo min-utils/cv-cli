@@ -55,11 +55,10 @@ async fn download_remote_image(client: &reqwest::Client, url: &str, dest_dir: &P
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    if let Some(ref mime) = ct {
-        if !mime.starts_with("image/") {
+    if let Some(ref mime) = ct
+        && !mime.starts_with("image/") {
             return None;
         }
-    }
 
     let bytes = resp.bytes().await.ok()?;
     if bytes.is_empty() {
@@ -93,11 +92,10 @@ pub async fn preprocess_remote_images(content: &str, cache_dir: &Path) -> String
     let client = reqwest::Client::new();
     let mut url_map: HashMap<String, String> = HashMap::new();
     for url in urls {
-        if !url_map.contains_key(&url) {
-            if let Some(local) = download_remote_image(&client, &url, cache_dir).await {
+        if !url_map.contains_key(&url)
+            && let Some(local) = download_remote_image(&client, &url, cache_dir).await {
                 url_map.insert(url, local);
             }
-        }
     }
 
     if url_map.is_empty() {
